@@ -73,6 +73,27 @@ struct SaveTimelineView: View {
         let diff: SaveVault.Diff
     }
 
+    /// The timeline itself (loading / empty / list), split out of `body` (the compiler gave up type-checking it inside it, Xcode 26).
+    @ViewBuilder
+    private var timelineContent: some View {
+        if loading {
+            HStack(spacing: 10) {
+                ProgressView()
+                Text("Préparation de la frise…").font(Theme.body(14)).foregroundStyle(Theme.muted)
+            }
+        } else if snaps.isEmpty {
+            Text("Aucune copie pour l'instant. Une copie se fait toute seule avant chaque partie, et au lancement suivant si la sauvegarde a changé.")
+                .font(Theme.body(13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+        } else {
+            VStack(spacing: 0) {
+                ForEach(Array(snaps.enumerated()), id: \.element.id) { i, s in
+                    row(s, delta: i < deltas.count ? deltas[i] : nil, first: i == 0, last: i == snaps.count - 1, oldest: i == snaps.count - 1)
+                }
+            }
+            .accessibilityIdentifier("save-timeline-list")
+    }
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -93,22 +114,7 @@ struct SaveTimelineView: View {
                         Text(picked.isEmpty ? String(localized: "Touche deux copies à comparer.") : String(localized: "Encore une copie à choisir."))
                             .font(Theme.body(13, .semibold)).foregroundStyle(accent)
                     }
-                    if loading {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text("Préparation de la frise…").font(Theme.body(14)).foregroundStyle(Theme.muted)
-                        }
-                    } else if snaps.isEmpty {
-                        Text("Aucune copie pour l'instant. Une copie se fait toute seule avant chaque partie, et au lancement suivant si la sauvegarde a changé.")
-                            .font(Theme.body(13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        VStack(spacing: 0) {
-                            ForEach(Array(snaps.enumerated()), id: \.element.id) { i, s in
-                                row(s, delta: i < deltas.count ? deltas[i] : nil, first: i == 0, last: i == snaps.count - 1, oldest: i == snaps.count - 1)
-                            }
-                        }
-                        .accessibilityIdentifier("save-timeline-list")
-                    }
+                    timelineContent
                 }
                 .padding(Theme.inset)
             }

@@ -205,21 +205,13 @@ struct GameSheet: View {
         .onAppear { refreshGuideLine(); refreshControlsLine() }
         .onChange(of: [sources.files.count, sources.downloads.count, sources.queuedCompanions.count], initial: true) { _, _ in refreshNasOffer() }
         .onChange(of: item.id) { _, _ in refreshNasOffer() }
-        .alert("Restaurer cette sauvegarde ?", isPresented: Binding(get: { restoring != nil }, set: { if !$0 { restoring = nil } }), presenting: restoring) { snap in
-            Button("Restaurer") {
-                // a build or a game reads that save folder: never swapped under it (same guard as the NAS restore and the timeline)
-                guard !chain.running else {
-                    feedback = (String(localized: "Un build est en cours : la sauvegarde ne peut pas être remplacée maintenant."), false); return
-                }
-                let r = Saves.restore(snap); feedback = (r.message, r.ok); reload()
-            }
-            Button("Annuler", role: .cancel) {}
+        .alert("Restaurer cette sauvegarde ?", isPresented: restoringPresented, presenting: restoring) { snap in
+            restoreAlertActions(snap)
         } message: { _ in Text("Elle remplace la sauvegarde actuelle ; l'état actuel est d'abord conservé (« avant-restauration »).") }
-        .alert("Remplacer la sauvegarde de cet appareil ?", isPresented: Binding(get: { confirmNasSave != nil }, set: { if !$0 { confirmNasSave = nil } }), presenting: confirmNasSave) { found in
-            Button("Remplacer") { restoreRemoteBackup(found.zip, pinFirst: true) }
-            Button("Annuler", role: .cancel) {}
+        .alert("Remplacer la sauvegarde de cet appareil ?", isPresented: confirmNasSavePresented, presenting: confirmNasSave) { found in
+            nasSaveAlertActions(found)
         } message: { found in
-            Text("La sauvegarde de la NAS (\(found.manifest.deviceName), \(Self.relativeDateText(found.savedAt))) remplace celle de cet appareil. L'état actuel est d'abord gardé et épinglé (« avant-sync-nas »).")
+            nasSaveAlertMessage(found)
         }
         .sheet(isPresented: $showRemoteBackups, onDismiss: { remoteBackupsTask?.cancel(); remoteBackupsTask = nil }) {
             RemoteSaveBackupsSheet(
@@ -947,6 +939,42 @@ struct GameSheet: View {
     private func checkNasSave() {
         guard isBuilt, !id.isEmpty, !chain.running, shelf.playing == nil else { return }
         SaveSyncCheck.shared.check(titleIDs: [id], interval: 60)
+    }
+
+    // The two save alerts below, split out of `body` (the compiler gave up type-checking them inside it, Xcode 26).
+    private var restoringPresented: Binding<Bool> {
+        Binding<Bool>(get: { restoring != nil }, set: { newValue in if !newValue { restoring = nil } })
+    }
+
+    private var confirmNasSavePresented: Binding<Bool> {
+        Binding<Bool>(get: { confirmNasSave != nil }, set: { newValue in if !newValue { confirmNasSave = nil } })
+    }
+
+    @ViewBuilder
+    private func restoreAlertActions(_ snap: Saves.Snapshot) -> some View {
+        Button("Restaurer") {
+            // a build or a game reads that save folder: never swapped under it (same guard as the NAS restore and the timeline)
+            guard !chain.running else {
+                feedback = (String(localized: "Un build est en cours : la sauvegarde ne peut pas être remplacée maintenant."), false)
+                return
+            }
+            let r = Saves.restore(snap)
+            feedback = (r.message, r.ok)
+            reload()
+        }
+        Button("Annuler", role: .cancel) {}
+    }
+
+    @ViewBuilder
+    private func nasSaveAlertActions(_ found: SaveSyncCheck.Found) -> some View {
+        Button("Remplacer") { restoreRemoteBackup(found.zip, pinFirst: true) }
+        Button("Annuler", role: .cancel) {}
+    }
+
+    private func nasSaveAlertMessage(_ found: SaveSyncCheck.Found) -> Text {
+        let device = found.manifest.deviceName
+        let when = Self.relativeDateText(found.savedAt)
+        return Text("La sauvegarde de la NAS (\(device), \(when)) remplace celle de cet appareil. L'état actuel est d'abord gardé et épinglé (« avant-sync-nas »).")
     }
 
     private var feedbackBanner: some View {
