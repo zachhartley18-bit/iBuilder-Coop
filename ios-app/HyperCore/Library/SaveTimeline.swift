@@ -73,6 +73,13 @@ struct SaveTimelineView: View {
         let diff: SaveVault.Diff
     }
 
+    /// The hint shown while comparing (a ternary of two `String(localized:)` inside `body` is what the compiler gave up on, Xcode 26).
+    private var comparingHint: String {
+        let none: String = String(localized: "Touche deux copies à comparer.")
+        let one: String = String(localized: "Encore une copie à choisir.")
+        return picked.isEmpty ? none : one
+    }
+
     /// The timeline itself (loading / empty / list), split out of `body` (the compiler gave up type-checking it inside it, Xcode 26).
     @ViewBuilder
     private var timelineContent: some View {
@@ -111,7 +118,7 @@ struct SaveTimelineView: View {
                             .accessibilityIdentifier("save-timeline-feedback")
                     }
                     if comparing {
-                        Text(picked.isEmpty ? String(localized: "Touche deux copies à comparer.") : String(localized: "Encore une copie à choisir."))
+                        Text(verbatim: comparingHint)
                             .font(Theme.body(13, .semibold)).foregroundStyle(accent)
                     }
                     timelineContent
