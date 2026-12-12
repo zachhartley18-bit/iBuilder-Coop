@@ -15,10 +15,10 @@ for pg in (0x4c7d000,0x4c7e000,0x4c7f000,0x4e7c000): mp(pg,0x1000)
 mp(0x4ea4000,0x4000)
 mp(0x10000000,0x100000)    # heap
 mp(0x7ff00000,0x100000)    # stack
-mp(0x372000,0x1000); mp(0x36f000,0x1000); mp(0x3b4e000,0x1000)   # stubs for CREATE/TAKE/DROP/ORIG
+mp(0x372000,0x1000); mp(0x36f000,0x1000); mp(0x3b4e000,0x1000); mp(0x3b26000,0x1000)   # stubs for CREATE/TAKE/DROP/ORIG
 # stubs are 'ret'
 RET=0xd65f03c0
-for a in (0x372a70,0x36fbd0,0x36fde0,0x3b4e304): mu.mem_write(a,struct.pack('<I',RET))
+for a in (0x372a70,0x36fbd0,0x36fde0,0x3b4e304,0x3b268d0): mu.mem_write(a,struct.pack('<I',RET))
 H=0x10000000
 def w32(a,v): mu.mem_write(a,struct.pack('<I',v))
 def w64(a,v): mu.mem_write(a,struct.pack('<Q',v))
@@ -30,6 +30,8 @@ MGR=H+0x1000; w64(0x4c7e000+0xf30,H+0x500); w64(H+0x500,MGR)   # [[PG_4c7e+0xf30
 CTRL0=H+0x2000; CTRL1=H+0x3000
 w64(MGR+0xb0,CTRL0); w64(MGR+0x110,CTRL1)
 mu.mem_write(CTRL1+0x17d,b'\x01')
+w64(CTRL0+0x148,CTRL0+0x148); w64(CTRL0+0x160,CTRL0+0x160); w64(CTRL0+0x140,0x5555aaaa); w64(CTRL0+0x0,0x4c61b98); w32(CTRL0+0x17c,0x3)
+w32(CTRL0+0x178,0); mu.mem_write(CTRL0+0x17d,b'\x07')
 # GOT entries
 IDENT=H+0x4000; mu.mem_write(IDENT,struct.pack('<9f',1,0,0,0,1,0,0,0,1))
 w64(0x4c7d000+0xe00,IDENT)
@@ -51,11 +53,16 @@ def hook(uc,addr,size,_):
         calls.append(('take',uc.reg_read(UC_ARM64_REG_X0),uc.reg_read(UC_ARM64_REG_X1)))
         uc.reg_write(UC_ARM64_REG_X0,A2)
     elif addr==0x36fde0: calls.append(('drop',))
+    elif addr==0x3b268d0:
+        c=uc.reg_read(UC_ARM64_REG_X0); calls.append(('poll',c,r32(c+0x178),mu.mem_read(c+0x17d,1)[0]))
+        for r in (UC_ARM64_REG_X0,UC_ARM64_REG_X1,UC_ARM64_REG_X2,UC_ARM64_REG_X3,UC_ARM64_REG_X4,UC_ARM64_REG_X8,UC_ARM64_REG_X9,UC_ARM64_REG_X16,UC_ARM64_REG_X17): uc.reg_write(r,0xdead0000)   # the real poll clobbers caller-saved registers
+        w32(c+8,0xabc0)   # pretend: buttons
     elif addr==0x3b4e304: calls.append(('orig',uc.reg_read(UC_ARM64_REG_X0)))
 mu.hook_add(UC_HOOK_CODE,hook,None,0x372a70,0x372a70)
 mu.hook_add(UC_HOOK_CODE,hook,None,0x36fbd0,0x36fbd0)
 mu.hook_add(UC_HOOK_CODE,hook,None,0x36fde0,0x36fde0)
 mu.hook_add(UC_HOOK_CODE,hook,None,0x3b4e304,0x3b4e304)
+mu.hook_add(UC_HOOK_CODE,hook,None,0x3b268d0,0x3b268d0)
 SP=0x7ff80000; LR=0x3c46000   # return address: a 'ret to nowhere' sentinel
 mu.mem_write(LR,struct.pack('<I',0xd4200000)) # brk
 CALLEE=[UC_ARM64_REG_X19,UC_ARM64_REG_X20,UC_ARM64_REG_X21,UC_ARM64_REG_X22,UC_ARM64_REG_X23,UC_ARM64_REG_X24,UC_ARM64_REG_X25,UC_ARM64_REG_X26,UC_ARM64_REG_X27,UC_ARM64_REG_X28,UC_ARM64_REG_X29]
@@ -103,11 +110,25 @@ if cr:
     chk(x[3]==ST+0x18,'handle slot in state page')
 chk([c for c in calls if c[0]=='take']==[('take',REQ,1)],'take(request,1)')
 chk(r32(ST+0x10)==3,'phase 3 running')
-# --- sel for Link 2 and Link 1
-w64(H+0x8000+0x18,A2); run(syms['sel'],{UC_ARM64_REG_X19:H+0x8000,UC_ARM64_REG_X22:MGR})
-chk(mu.reg_read(UC_ARM64_REG_X20)==CTRL1,'sel: Link 2 -> controller 1')
-w64(MGR+0x110,0); run(syms['sel'],{UC_ARM64_REG_X19:H+0x8000,UC_ARM64_REG_X22:MGR})
-chk(mu.reg_read(UC_ARM64_REG_X20)==CTRL0,'sel: Link 2 without controller 1 -> falls back to 0'); w64(MGR+0x110,CTRL1)
+# --- sel for Link 2: a private copy of controller 0 bound to Npad id 1, polled each call
+w64(H+0x8000+0x18,A2); calls.clear()
+run(syms['sel'],{**cal, UC_ARM64_REG_X0:0x77, UC_ARM64_REG_X19:H+0x8000,UC_ARM64_REG_X22:MGR})
+C2=ST+0x400
+chk(mu.reg_read(UC_ARM64_REG_X20)==C2,'sel: Link 2 -> its own controller copy')
+chk(mu.reg_read(UC_ARM64_REG_X0)==0x77,'sel: Link 2 keeps x0')
+chk(r32(C2+0x178)==1,'copy: Npad id 1')
+chk(mu.mem_read(C2+0x17d,1)==b'\x00','copy: style reset so the poll re-reads it')
+chk(r64(C2+0x148)==C2+0x148 and r64(C2+0x160)==C2+0x160,'copy: self pointers rebased into the copy')
+chk(r64(C2+0x140)==0x5555aaaa and r64(C2)==0x4c61b98,'copy: other fields (shared pointer, vtable) kept')
+chk(r64(ST+0x20)==C2,'copy pointer stored')
+pc=[c for c in calls if c[0]=='poll']
+chk(pc==[('poll',C2,1,0)],'poll called once on the copy with id 1')
+chk(r32(C2+8)==0xabc0 and r32(CTRL0+8)==0,'poll writes only the copy, controller 0 untouched')
+chk(r64(ST+0x20)==C2 and mu.mem_read(CTRL0,0x190)==mu.mem_read(CTRL0,0x190),'copy kept')
+for r in CALLEE:
+    if r not in (UC_ARM64_REG_X19,UC_ARM64_REG_X20,UC_ARM64_REG_X22): assert mu.reg_read(r)==cal[r],'callee reg clobbered by Link 2 sel'
+calls.clear(); w64(H+0x8000+0x18,A2); run(syms['sel'],{UC_ARM64_REG_X19:H+0x8000,UC_ARM64_REG_X22:MGR})
+chk([c for c in calls if c[0]=='poll']==[('poll',C2,1,0)] and mu.reg_read(UC_ARM64_REG_X20)==C2,'second frame: same copy, polled again, not re-copied')
 w64(H+0x8000+0x18,A1); run(syms['sel'],{UC_ARM64_REG_X19:H+0x8000,UC_ARM64_REG_X22:MGR})
 chk(mu.reg_read(UC_ARM64_REG_X20)==CTRL0 and r64(ST)==A1,'sel: Link 1 still controller 0 after spawn')
 # --- guards

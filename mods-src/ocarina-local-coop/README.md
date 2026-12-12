@@ -18,7 +18,7 @@ Needs the fork's `grow_into_gaps` change: the code lives in the free padding aft
 No split view, no per-player camera, no puppet pack (local players are the game's own `Player_<Age>`), and the guards for online remote copies.
 
 ## Rebuild / test
-`./build.sh` (clang + ld.lld) makes `coop.bin`; `python3 mkips.py <main NSO> mod/exefs/<id>.ips` writes the patch and checks the original words; `python3 emu_test.py` runs the stubs in a Unicorn ARM64 emulator against synthetic game state (28 checks).
+`./build.sh` (clang + ld.lld) makes `coop.bin`; `python3 mkips.py <main NSO> mod/exefs/<id>.ips` writes the patch and checks the original words; `python3 emu_test.py` runs the stubs in a Unicorn ARM64 emulator against synthetic game state (~45 checks).
 
 ## Verified / not verified
 Verified: the stubs pass the emulator tests; the real iBuilder patch step plus the rewriter on the real `main` leave every rewriter table identical (frame step 23, cuts 27, gates 66) apart from TEXT_END, and the output image differs from the baseline only at the 4 sites and the cave.

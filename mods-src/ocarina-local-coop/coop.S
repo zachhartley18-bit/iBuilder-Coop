@@ -20,6 +20,10 @@
 .extern CREATE         // requestCreateActorAsync
 .extern TAKE         // take the created actor (request, 1, 0)
 .extern DROP         // drop a request (request)
+.extern POLL         // the controller's per-frame state read (vtable slot, 0x3b268d0): x0 = controller object
+.equ ST_C2,     0x20             // Link 2's controller object (0 = not made yet)
+.equ ST_CLONE,  0x400            // 0x190 bytes: a copy of controller 0 that reads Npad id 1 (No2)
+.equ CTRL_SIZE, 0x190            // size of a controller object (the game allocates 0x190 for it)
 
 .text
 .balign 4
@@ -60,17 +64,9 @@ p1_ok:
     b.eq  ph2
     b     out                       // phase 3: running
 
-ph0:                                // idle: wait 3 s of a steady Link 1 and a connected controller 1
+ph0:                                // idle: wait 3 s of a steady Link 1 (Link 2 spawns even when no second pad is connected; it then stands still)
     cmp   w0, #180
     b.lo  out
-    adrp  x2, PG_4c7e
-    ldr   x2, [x2, #0xf30]
-    ldr   x2, [x2]
-    cbz   x2, out
-    ldr   x2, [x2, #0x110]          // controller 1
-    cbz   x2, out
-    ldrb  w3, [x2, #0x17d]          // its Npad style: 0 = no pad
-    cbz   w3, out
     mov   w1, #1
     str   w1, [x19, #ST_PHASE]
     str   wzr, [x19, #ST_TIMER]
@@ -204,11 +200,33 @@ sel:
     ldp   x29, x30, [sp], #0x20
     ldr   x20, [x22, #0xb0]
     ret
-sel_p2:
-    ldr   x20, [x22, #0x110]        // controller 1
-    cbnz  x20, 6f
-    ldr   x20, [x22, #0xb0]         // no controller 1: fall back to controller 0
-6:  ret
+sel_p2:                             // Link 2: its own copy of controller 0, bound to Npad id 1 (No2) and polled here once per frame
+    stp   x29, x30, [sp, #-0x20]!
+    mov   x29, sp
+    str   x0, [sp, #0x10]           // keep the caller's x0 (see above)
+    ldr   x20, [x17, #ST_C2]
+    cbnz  x20, 7f
+    ldr   x1, [x22, #0xb0]          // not made yet: copy controller 0 ...
+    add   x20, x17, #ST_CLONE
+    mov   x2, #0
+8:  ldr   x3, [x1, x2]
+    sub   x4, x3, x1                // a pointer into the object itself (its inline lists)? rebase it into the copy
+    cmp   x4, #CTRL_SIZE
+    b.hs  9f
+    add   x3, x20, x4
+9:  str   x3, [x20, x2]
+    add   x2, x2, #8
+    cmp   x2, #CTRL_SIZE
+    b.lo  8b
+    mov   w3, #1
+    str   w3, [x20, #0x178]         // ... bound to Npad id 1 (No2)
+    strb  wzr, [x20, #0x17d]        // style unknown: the poll re-reads it
+    str   x20, [x17, #ST_C2]
+7:  mov   x0, x20
+    bl    POLL                      // fills the copy's buttons and sticks from No2 (x20, x22, x19 are callee-saved)
+    ldr   x0, [sp, #0x10]
+    ldp   x29, x30, [sp], #0x20
+    ret
 
 // ---------------------------------------------------------------- guards: only Link 1 writes the game-wide player slots
 // x21 = the actor in the Player's frame step. Each keeps the original instruction's effect, then blanks it for Link 2.
