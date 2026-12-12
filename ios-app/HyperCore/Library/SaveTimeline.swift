@@ -73,6 +73,12 @@ struct SaveTimelineView: View {
         let diff: SaveVault.Diff
     }
 
+    private func feedbackIcon(ok: Bool) -> String { ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill" }
+
+    private func feedbackColor(ok: Bool) -> Color { ok ? Theme.ok : Theme.error }
+
+    private var compareButtonTitle: LocalizedStringKey { comparing ? LocalizedStringKey("Terminer") : LocalizedStringKey("Comparer") }
+
     /// The hint shown while comparing (a ternary of two `String(localized:)` inside `body` is what the compiler gave up on, Xcode 26).
     private var comparingHint: String {
         let none: String = String(localized: "Touche deux copies à comparer.")
@@ -101,99 +107,117 @@ struct SaveTimelineView: View {
     }
     }
 
+    /// The scrolling page with its chrome.  `body` used to chain this, six alerts and a sheet in one expression, which Xcode 26 could not
+    /// type-check in reasonable time; they are now applied one group at a time.
+    private var page: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                summary
+                profilesCard
+                if chain.running {
+                    Label("Un build est en cours : la restauration attendra qu'il soit fini.", systemImage: "hourglass")
+                        .font(Theme.body(13)).foregroundStyle(Theme.warn)
+                }
+                if let feedback {
+                    Label(feedback.text, systemImage: feedbackIcon(ok: feedback.ok))
+                        .font(Theme.body(13)).foregroundStyle(feedbackColor(ok: feedback.ok))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("save-timeline-feedback")
+                }
+                if comparing {
+                    Text(verbatim: comparingHint)
+                        .font(Theme.body(13, .semibold)).foregroundStyle(accent)
+                }
+                timelineContent
+            }
+            .padding(Theme.inset)
+        }
+        .scrollIndicators(.hidden)
+        .background(Theme.sheet.ignoresSafeArea())
+        .navigationTitle("Frise des sauvegardes")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Fermer") { dismiss() }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button(compareButtonTitle) {
+                    comparing.toggle()
+                    picked = []
+                }
+                .disabled(snaps.count < 2 && !comparing)
+                .accessibilityIdentifier("save-timeline-compare")
+            }
+        }
+    }
+
+    private var pageWithCopyAlerts: some View {
+        page
+        .alert("Restaurer cette copie ?", isPresented: Binding(get: { restoreCandidate != nil }, set: { if !$0 { restoreCandidate = nil } }),
+               presenting: restoreCandidate) { snap in
+            Button("Restaurer") { restore(snap) }
+            Button("Annuler", role: .cancel) {}
+        } message: { snap in
+            Text("La copie du \(Saves.humanStampPrecise.string(from: snap.date)) remplacera la sauvegarde actuelle. L'état actuel est d'abord conservé (« avant-restauration ») : la restauration peut elle-même être annulée.")
+        }
+        .alert("Supprimer cette copie ?", isPresented: Binding(get: { deleteCandidate != nil }, set: { if !$0 { deleteCandidate = nil } }),
+               presenting: deleteCandidate) { snap in
+            Button("Supprimer", role: .destructive) { delete(snap) }
+            Button("Annuler", role: .cancel) {}
+        } message: { snap in
+            Text("La copie du \(Saves.humanStampPrecise.string(from: snap.date)) sera supprimée. Les contenus qu'elle partage avec d'autres copies restent. Cela ne peut pas être annulé.")
+        }
+    }
+
+    private var pageWithProfileAlerts: some View {
+        pageWithCopyAlerts
+        .alert(activeProfile == nil ? "Enregistrer comme profil" : "Nouveau profil", isPresented: $naming) {
+            TextField("Nom du profil", text: $profileName)
+            Button("Enregistrer") { saveNewProfile() }
+            Button("Annuler", role: .cancel) {}
+        } message: {
+            Text("La sauvegarde actuelle devient ce profil. Elle n'est pas modifiée.")
+        }
+        .alert("Charger ce profil ?", isPresented: Binding(get: { switchCandidate != nil }, set: { if !$0 { switchCandidate = nil } }),
+               presenting: switchCandidate) { p in
+            Button("Charger") { switchTo(p) }
+            Button("Annuler", role: .cancel) {}
+        } message: { p in
+            if let activeProfile {
+                Text("La sauvegarde actuelle est d'abord enregistrée dans « \(activeProfile) », puis « \(p.name) » la remplace.")
+            } else {
+                Text("« \(p.name) » remplace la sauvegarde actuelle, qui est d'abord conservée dans la frise (« avant-restauration »).")
+            }
+        }
+        .alert("Repartir d'une sauvegarde vide ?", isPresented: $blankConfirm) {
+            Button("Vider la sauvegarde", role: .destructive) { startBlank() }
+            Button("Annuler", role: .cancel) {}
+        } message: {
+            if let activeProfile {
+                Text("La sauvegarde actuelle est d'abord enregistrée dans « \(activeProfile) ». Le jeu repart ensuite de zéro.")
+            } else {
+                Text("La sauvegarde actuelle est d'abord conservée dans la frise. Le jeu repart ensuite de zéro.")
+            }
+        }
+    }
+
+    private var pageWithRenameAndCompare: some View {
+        pageWithProfileAlerts
+        .alert("Renommer la copie", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { snap in
+            TextField("Nom", text: $renameText)
+            Button("Renommer") { rename(snap) }
+            Button("Annuler", role: .cancel) {}
+        } message: { _ in
+            Text("Un nom court pour la retrouver dans la frise (vide : aucun nom).")
+        }
+        .sheet(item: $comparison) { c in
+            SaveDiffSheet(from: c.from, to: c.to, diff: c.diff)
+        }
+    }
+
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    summary
-                    profilesCard
-                    if chain.running {
-                        Label("Un build est en cours : la restauration attendra qu'il soit fini.", systemImage: "hourglass")
-                            .font(Theme.body(13)).foregroundStyle(Theme.warn)
-                    }
-                    if let feedback {
-                        Label(feedback.text, systemImage: feedback.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                            .font(Theme.body(13)).foregroundStyle(feedback.ok ? Theme.ok : Theme.error)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("save-timeline-feedback")
-                    }
-                    if comparing {
-                        Text(verbatim: comparingHint)
-                            .font(Theme.body(13, .semibold)).foregroundStyle(accent)
-                    }
-                    timelineContent
-                }
-                .padding(Theme.inset)
-            }
-            .scrollIndicators(.hidden)
-            .background(Theme.sheet.ignoresSafeArea())
-            .navigationTitle("Frise des sauvegardes")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Fermer") { dismiss() }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button(comparing ? "Terminer" : "Comparer") {
-                        comparing.toggle()
-                        picked = []
-                    }
-                    .disabled(snaps.count < 2 && !comparing)
-                    .accessibilityIdentifier("save-timeline-compare")
-                }
-            }
-            .alert("Restaurer cette copie ?", isPresented: Binding(get: { restoreCandidate != nil }, set: { if !$0 { restoreCandidate = nil } }),
-                   presenting: restoreCandidate) { snap in
-                Button("Restaurer") { restore(snap) }
-                Button("Annuler", role: .cancel) {}
-            } message: { snap in
-                Text("La copie du \(Saves.humanStampPrecise.string(from: snap.date)) remplacera la sauvegarde actuelle. L'état actuel est d'abord conservé (« avant-restauration ») : la restauration peut elle-même être annulée.")
-            }
-            .alert("Supprimer cette copie ?", isPresented: Binding(get: { deleteCandidate != nil }, set: { if !$0 { deleteCandidate = nil } }),
-                   presenting: deleteCandidate) { snap in
-                Button("Supprimer", role: .destructive) { delete(snap) }
-                Button("Annuler", role: .cancel) {}
-            } message: { snap in
-                Text("La copie du \(Saves.humanStampPrecise.string(from: snap.date)) sera supprimée. Les contenus qu'elle partage avec d'autres copies restent. Cela ne peut pas être annulé.")
-            }
-            .alert(activeProfile == nil ? "Enregistrer comme profil" : "Nouveau profil", isPresented: $naming) {
-                TextField("Nom du profil", text: $profileName)
-                Button("Enregistrer") { saveNewProfile() }
-                Button("Annuler", role: .cancel) {}
-            } message: {
-                Text("La sauvegarde actuelle devient ce profil. Elle n'est pas modifiée.")
-            }
-            .alert("Charger ce profil ?", isPresented: Binding(get: { switchCandidate != nil }, set: { if !$0 { switchCandidate = nil } }),
-                   presenting: switchCandidate) { p in
-                Button("Charger") { switchTo(p) }
-                Button("Annuler", role: .cancel) {}
-            } message: { p in
-                if let activeProfile {
-                    Text("La sauvegarde actuelle est d'abord enregistrée dans « \(activeProfile) », puis « \(p.name) » la remplace.")
-                } else {
-                    Text("« \(p.name) » remplace la sauvegarde actuelle, qui est d'abord conservée dans la frise (« avant-restauration »).")
-                }
-            }
-            .alert("Repartir d'une sauvegarde vide ?", isPresented: $blankConfirm) {
-                Button("Vider la sauvegarde", role: .destructive) { startBlank() }
-                Button("Annuler", role: .cancel) {}
-            } message: {
-                if let activeProfile {
-                    Text("La sauvegarde actuelle est d'abord enregistrée dans « \(activeProfile) ». Le jeu repart ensuite de zéro.")
-                } else {
-                    Text("La sauvegarde actuelle est d'abord conservée dans la frise. Le jeu repart ensuite de zéro.")
-                }
-            }
-            .alert("Renommer la copie", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { snap in
-                TextField("Nom", text: $renameText)
-                Button("Renommer") { rename(snap) }
-                Button("Annuler", role: .cancel) {}
-            } message: { _ in
-                Text("Un nom court pour la retrouver dans la frise (vide : aucun nom).")
-            }
-            .sheet(item: $comparison) { c in
-                SaveDiffSheet(from: c.from, to: c.to, diff: c.diff)
-            }
+            pageWithRenameAndCompare
         }
         .preferredColorScheme(.dark)
         .task { await load() }
