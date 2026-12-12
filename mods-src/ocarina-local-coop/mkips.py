@@ -11,7 +11,8 @@ def enc(op,src,dst):
     assert -(1<<25)<=off<(1<<25) and not (dst-src)&3
     return struct.pack('<I',op|(off&0x3ffffff))
 B,BL=0x14000000,0x94000000
-sites=[(0x574b44,0xf9405ad4,BL,'sel'),(0x608220,0x72b7e063,BL,'g_pos'),
+# 0x574f20 is the same controller load as 0x574b44, for the sticks
+sites=[(0x574b44,0xf9405ad4,BL,'sel'),(0x574f20,0xf9405ad4,BL,'sel'),(0x608220,0x72b7e063,BL,'g_pos'),
        (0x60827c,0x72b5bea3,BL,'g_dir'),(0x6082c4,0xf940fb08,BL,'g_slot')]
 recs=[(0x3c461d0,cave)]
 for o,orig,op,sym in sites:

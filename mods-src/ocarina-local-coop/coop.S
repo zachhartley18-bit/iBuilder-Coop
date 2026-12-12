@@ -221,6 +221,8 @@ sel_p2:                             // Link 2: its own copy of controller 0, bou
     mov   w3, #1
     str   w3, [x20, #0x178]         // ... bound to Npad id 1 (No2)
     strb  wzr, [x20, #0x17d]        // style unknown: the poll re-reads it
+    add   x3, x20, #0x148           // and its inner list is empty again (the copied one still pointed at the original's nodes: that froze the game)
+    stp   x3, x3, [x20, #0x148]
     str   x20, [x17, #ST_C2]
 7:  mov   x0, x20
     bl    POLL                      // fills the copy's buttons and sticks from No2 (x20, x22, x19 are callee-saved)
